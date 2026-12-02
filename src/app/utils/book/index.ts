@@ -1,4 +1,4 @@
-import type { BookStatus } from "@prisma/client"
+import type { BookStatus } from "@/app/types"
 
 /**
  * ステータスの日本語表示用のマッピング
