@@ -1,4 +1,6 @@
-import type { BookStatus } from "@prisma/client"
+import type { bookStatusValues } from "@/app/database/schema"
+
+export type BookStatus = (typeof bookStatusValues)[number]
 
 // 書籍（単体）
 export type Book = {
