@@ -12,7 +12,7 @@
 npm install
 ```
 
-### Drizzle
+### Prisma
 
 edit `.env` file.
 
@@ -50,8 +50,7 @@ DATABASE_URL="postgresql://neondb_xxxxxxx"
 ## Execute migration
 
 ```sh
-npm run db:generate
-npm run db:migrate
+npx prisma migrate dev
 ```
 
 ## Run
@@ -76,7 +75,7 @@ http://localhost:3000
 | CSS Framework     | Tailwind CSS        |
 | UI Library        | shadcn/ui           |
 | Database          | Neon(PostgreSQL)    |
-| ORM               | Drizzle ORM         |
+| ORM               | Prisma              |
 | Authentication    | Auth.js             |
 | Linter            | ESLint              |
 | Formatter         | Prettier            |

@@ -1,4 +1,4 @@
-﻿"use server"
+"use server"
 
 import type {
   BookResult,
@@ -8,11 +8,21 @@ import type {
   SortOption,
   UpdateBookInput,
 } from "@/app/types"
-import { db } from "@/app/database/client"
-import { bookStatusValues, books as bookTable } from "@/app/database/schema"
+import { prisma } from "@/app/database/prismaclient"
 import { getDateValue, getNumberValue, getStringValue } from "@/app/utils/form"
-import { and, asc, count, desc, eq, ilike } from "drizzle-orm"
+import { BookStatus, Prisma } from "@prisma/client"
 
+/**
+ * 全書籍情報の取得
+ * @param {string} userId ユーザID
+ * @param {number} page ページ番号（初期値：1）
+ * @param {number} limit 1ページの表示件数（初期値：10件）
+ * @param {string} searchQuery 検索ワード（初期値：空文字列）
+ * @param {SortOption} sortBy ソート項目（初期値：更新日時）
+ * @param {SortDirection} sortDirection ソート方向（初期値：降順）
+ * @param {string} status 書籍のステータス（初期値：全データ取得）
+ * @return {Promise<BooksResult>} 書籍情報
+ */
 export async function getBooks(
   userId: string,
   page = 1,
@@ -24,125 +34,177 @@ export async function getBooks(
 ): Promise<BooksResult> {
   try {
     const skip = (page - 1) * limit
-    const conditions = [eq(bookTable.userId, userId)]
-    if (searchQuery) conditions.push(ilike(bookTable.title, `%${searchQuery}%`))
-    if (
-      status !== "ALL" &&
-      bookStatusValues.includes(status as (typeof bookStatusValues)[number])
-    ) {
-      conditions.push(
-        eq(bookTable.status, status as (typeof bookStatusValues)[number]),
-      )
+
+    // 検索条件の作成
+    const whereCondition: Prisma.BookWhereInput = {
+      userId,
+      ...(searchQuery
+        ? {
+            title: {
+              contains: searchQuery,
+              mode: Prisma.QueryMode.insensitive, // 大文字小文字を区別しない
+            },
+          }
+        : {}),
+      ...(status && status !== "ALL" ? { status: status as BookStatus } : {}),
     }
-    const where = and(...conditions)
-    const orderBy =
-      sortDirection === "asc" ? asc(bookTable[sortBy]) : desc(bookTable[sortBy])
-    const [books, total] = await Promise.all([
-      db
-        .select()
-        .from(bookTable)
-        .where(where)
-        .orderBy(orderBy)
-        .limit(limit)
-        .offset(skip),
-      db.select({ value: count() }).from(bookTable).where(where),
+
+    // ソート条件の作成
+    const orderBy = {
+      [sortBy]: sortDirection,
+    }
+
+    const [books, totalBooks] = await Promise.all([
+      prisma.book.findMany({
+        where: whereCondition,
+        orderBy,
+        skip,
+        take: limit,
+      }),
+      prisma.book.count({
+        where: whereCondition,
+      }),
     ])
-    const totalBooks = total[0]?.value ?? 0
-    return { books, totalBooks, totalPages: Math.ceil(totalBooks / limit) }
+
+    const totalPages = Math.ceil(totalBooks / limit)
+
+    return {
+      books,
+      totalBooks,
+      totalPages,
+    }
   } catch (error) {
     console.error(error)
     return { error: "書籍の取得に失敗しました" }
   }
 }
 
+/**
+ * 書籍の取得
+ * @param {number} id 書籍ID
+ * @return {Promise<BookResult>} 書籍情報
+ */
 export async function getBook(id: number): Promise<BookResult> {
   try {
-    const [book] = await db
-      .select()
-      .from(bookTable)
-      .where(eq(bookTable.id, id))
-      .limit(1)
-    return book ?? { error: "書籍が見つかりませんでした" }
+    const book = await prisma.book.findUnique({
+      where: {
+        id: id,
+      },
+    })
+
+    if (!book) {
+      return { error: "書籍が見つかりませんでした" }
+    }
+
+    return book
   } catch (error) {
     console.error(error)
     return { error: "書籍の取得に失敗しました" }
   }
 }
 
+/**
+ * 書籍の新規登録
+ * @param {FormData} formData フォームに入力されたデータ
+ * @param {string} userId ユーザID
+ * @return {Object}　{success: 成否ステータス, 書籍情報}
+ */
 export async function createBook(formData: FormData, userId: string) {
   try {
-    const [book] = await db
-      .insert(bookTable)
-      .values(validateBookData(formData, userId))
-      .returning()
+    const data = validateBookData(formData, userId)
+
+    const book = await prisma.book.create({
+      data: data,
+    })
+
     return { success: true, book }
   } catch (error) {
     console.error(error)
     return {
       success: false,
-      error: "書籍の登録に失敗しました。もう一度お試しください",
+      error: "書籍の登録に失敗しました。再度お試しください",
     }
   }
 }
 
+/**
+ * 登録用のフォームのデータをバリデーションして型安全な形に変換
+ * @param {FormData} formData フォームに入力されたデータ
+ * @param {string} userId ユーザID
+ * @return {CreateBookInput} 新規登録データ
+ */
 function validateBookData(formData: FormData, userId: string): CreateBookInput {
   const title = formData.get("title")
-  if (!title || typeof title !== "string") throw new Error("タイトルは必須です")
+  if (!title || typeof title !== "string") {
+    throw new Error("タイトルは必須です")
+  }
+
   const status = formData.get("status")
-  if (
-    !status ||
-    !bookStatusValues.includes(status as (typeof bookStatusValues)[number])
-  ) {
+  if (!status || !Object.values(BookStatus).includes(status as BookStatus)) {
     throw new Error("無効なステータスです")
   }
+
   return {
     title,
     author: getStringValue(formData, "author"),
-    status: status as CreateBookInput["status"],
+    status: status as BookStatus,
     purchasedAt: getDateValue(formData, "purchasedAt"),
-    userId,
+    userId: userId,
   }
 }
 
+/**
+ * 書籍情報の更新
+ * @param {number} id 書籍ID
+ * @param {FormData} formData フォームに入力されたデータ
+ * @return {Object}　{success: 成否ステータス, 書籍情報}
+ */
 export async function updateBook(id: number, formData: FormData) {
   try {
-    const { id: _id, ...values } = validateUpdateBookData(id, formData)
-    const [book] = await db
-      .update(bookTable)
-      .set({ ...values, updatedAt: new Date() })
-      .where(eq(bookTable.id, id))
-      .returning()
-    if (!book) throw new Error("Book not found")
+    const data = validateUpdateBookData(id, formData)
+
+    const book = await prisma.book.update({
+      where: { id: data.id },
+      data: data,
+    })
+
     return { success: true, book }
   } catch (error) {
     console.error(error)
     return {
       success: false,
-      error: "書籍の更新に失敗しました。もう一度お試しください",
+      error: "書籍の更新に失敗しました。再度お試しください",
     }
   }
 }
 
+/**
+ * 更新用のフォームデータをバリデーションして型安全な形に変換
+ * @param {number} id 書籍ID
+ * @param {formData} FormData フォームに入力されたデータ
+ * @return {UpdateBookInput} 更新データ
+ */
 function validateUpdateBookData(
   id: number,
   formData: FormData,
 ): UpdateBookInput {
   const title = formData.get("title")
-  if (!title || typeof title !== "string") throw new Error("タイトルは必須です")
+  if (!title || typeof title !== "string") {
+    throw new Error("タイトルは必須です")
+  }
+
   const status = formData.get("status")
-  if (
-    !status ||
-    !bookStatusValues.includes(status as (typeof bookStatusValues)[number])
-  ) {
+  if (!status || !Object.values(BookStatus).includes(status as BookStatus)) {
     throw new Error("無効なステータスです")
   }
+
   return {
     id,
     title,
     author: getStringValue(formData, "author"),
     pagesRead: getNumberValue(formData, "pagesRead"),
     totalPages: getNumberValue(formData, "totalPages"),
-    status: status as UpdateBookInput["status"],
+    status: status as BookStatus,
     purchasedAt: getDateValue(formData, "purchasedAt"),
     startedAt: getDateValue(formData, "startedAt"),
     finishedAt: getDateValue(formData, "finishedAt"),
@@ -150,19 +212,32 @@ function validateUpdateBookData(
   }
 }
 
+/**
+ * 書籍情報の削除
+ * @param {number} id 書籍ID
+ * @return {Object}　{success: 成否ステータス, 書籍情報}
+ */
 export async function deleteBook(id: number) {
   try {
-    const [book] = await db
-      .delete(bookTable)
-      .where(eq(bookTable.id, id))
-      .returning()
-    if (!book) return { success: false, error: "削除対象の書籍が存在しません" }
+    // 削除前に書籍が存在するか確認
+    const existingBook = await prisma.book.findUnique({
+      where: { id: id },
+    })
+
+    if (!existingBook) {
+      return { success: false, error: "削除対象の書籍が存在しません" }
+    }
+
+    const book = await prisma.book.delete({
+      where: { id: id },
+    })
+
     return { success: true, book }
   } catch (error) {
     console.error(error)
     return {
       success: false,
-      error: "書籍の削除に失敗しました。もう一度お試しください",
+      error: "書籍の削除に失敗しました。再度お試しください",
     }
   }
 }
