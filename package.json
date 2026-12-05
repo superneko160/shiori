@@ -18,7 +18,7 @@
     "clean": "git clean -xdf node_modules dist",
     "prepare": "husky",
     "test": "vitest",
-    "vercel-build": "drizzle-kit migrate && next build"
+    "vercel-build": "next build"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.4",
